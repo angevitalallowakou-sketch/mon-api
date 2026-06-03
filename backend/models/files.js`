@@ -1,0 +1,65 @@
+const mongoose = require('mongoose');
+
+const fileSchema = new mongoose.Schema({
+  titre: {
+    type: String,
+    required: true
+  },
+  description: String,
+  nomFichier: {
+    type: String,
+    required: true
+  },
+  chemin: {
+    type: String,
+    required: true
+  },
+  typeFichier: {
+    type: String,
+    enum: ['pdf', 'word', 'photo'],
+    required: true
+  },
+  taille: Number,
+  anneeUniversitaire: {
+    type: String,
+    required: true,
+    enum: ['1ère année', '2ème année', '3ème année']
+  },
+  filiere: {
+    type: String,
+    required: true,
+    enum: ['PCT', 'SVT', 'MI']
+  },
+  categorie: {
+    type: String,
+    required: true
+  },
+  telechargePar: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  },
+  telechargements: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    date: { type: Date, default: Date.now }
+  }],
+  commentaires: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    texte: String,
+    date: { type: Date, default: Date.now }
+  }],
+  notes: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    note: Number,
+    date: { type: Date, default: Date.now }
+  }],
+  moyenneNote: {
+    type: Number,
+    default: 0
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
+  }
+});
+
+module.exports = mongoose.model('File', fileSchema);

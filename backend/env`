@@ -1,0 +1,8 @@
+PORT=5000
+MONGO_URI=mongodb://localhost:27017/ens-files
+JWT_SECRET=ens_natitingou_secret_key_2024
+
+# Cloudinary 
+CLOUDINARY_CLOUD_NAME=djtbpquoh
+CLOUDINARY_API_KEY=114882758327926
+CLOUDINARY_API_SECRET=qL7vA_rm5_bDHXirPXA4RkJEbns

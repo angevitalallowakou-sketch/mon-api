@@ -1,0 +1,203 @@
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const File = require('../models/File');
+const User = require('../models/User');
+const auth = require('../middleware/auth');
+
+// Configuration Multer
+const storage = multer.diskStorage({
+  destination: './uploads/',
+  filename: function(req, file, cb) {
+    cb(null, 'file-' + Date.now() + path.extname(file.originalname));
+  }
+});
+
+const upload = multer({
+  storage: storage,
+  limits: { fileSize: 200 * 1024 * 1024 } // 200MB
+});
+
+// Catégories
+const categories = [
+  '1ère année PCT', '1ère année SVT', '1ère année MI',
+  '2ème année PCT', '2ème année MI', '2ème année SVT',
+  '3ème année PCT', '3ème année SVT', '3ème année MI'
+];
+
+// Obtenir tous les fichiers
+router.get('/', async (req, res) => {
+  try {
+    const { categorie, search } = req.query;
+    let query = {};
+
+    if (categorie && categorie !== 'all') {
+      query.categorie = categorie;
+    }
+
+    if (search) {
+      query.$or = [
+        { titre: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } }
+      ];
+    }
+
+    const files = await File.find(query).populate('telechargePar', 'nomComplet').sort({ createdAt: -1 });
+    res.json(files);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Obtenir tous les catégories
+router.get('/categories', (req, res) => {
+  res.json(categories);
+});
+
+// Upload fichier (admin seulement)
+router.post('/', auth, upload.single('fichier'), async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ msg: 'Accès refusé. Admin seulement.' });
+    }
+
+    const { titre, description, anneeUniversitaire, filiere, typeFichier } = req.body;
+
+    if (!req.file) {
+      return res.status(400).json({ msg: 'Aucun fichier uploaded' });
+    }
+
+    let type = 'document';
+    if (req.file.mimetype.includes('pdf')) type = 'pdf';
+    else if (req.file.mimetype.includes('word') || req.file.mimetype.includes('document')) type = 'word';
+    else if (req.file.mimetype.includes('image')) type = 'photo';
+
+    const categorie = `${anneeUniversitaire} ${filiere}`;
+
+    const newFile = new File({
+      titre,
+      description,
+      nomFichier: req.file.filename,
+      chemin: `/uploads/${req.file.filename}`,
+      typeFichier: type,
+      taille: req.file.size,
+      anneeUniversitaire,
+      filiere,
+      categorie,
+      telechargePar: req.user.id
+    });
+
+    await newFile.save();
+    res.json(newFile);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Download fichier
+router.get('/download/:id', auth, async (req, res) => {
+  try {
+    const file = await File.findById(req.params.id);
+    if (!file) {
+      return res.status(404).json({ msg: 'Fichier non trouvé' });
+    }
+
+    // Ajouter au téléchargement
+    file.telechargements.push({ user: req.user.id });
+    await file.save();
+
+    const filePath = path.join(__dirname, '..', file.chemin);
+    res.download(filePath, file.nomFichier);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Ajouter commentaire
+router.post('/commentaire/:id', auth, async (req, res) => {
+  try {
+    const { texte } = req.body;
+    const file = await File.findById(req.params.id);
+    
+    if (!file) {
+      return res.status(404).json({ msg: 'Fichier non trouvé' });
+    }
+
+    file.commentaires.push({ user: req.user.id, texte });
+    await file.save();
+    
+    res.json(file);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Noter fichier
+router.post('/note/:id', auth, async (req, res) => {
+  try {
+    const { note } = req.body;
+    const file = await File.findById(req.params.id);
+    
+    if (!file) {
+      return res.status(404).json({ msg: 'Fichier non trouvé' });
+    }
+
+    // Vérifier si déjà noté
+    const dejaNote = file.notes.find(n => n.user.toString() === req.user.id);
+    if (dejaNote) {
+      return res.status(400).json({ msg: 'Vous avez déjà noté ce fichier' });
+    }
+
+    file.notes.push({ user: req.user.id, note });
+    
+    // Calcul moyenne
+    const totalNotes = file.notes.reduce((acc, n) => acc + n.note, 0);
+    file.moyenneNote = totalNotes / file.notes.length;
+    
+    await file.save();
+    
+    res.json(file);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Supprimer fichier (admin seulement)
+router.delete('/:id', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ msg: 'Accès refusé. Admin seulement.' });
+    }
+
+    const file = await File.findById(req.params.id);
+    if (!file) {
+      return res.status(404).json({ msg: 'Fichier non trouvé' });
+    }
+
+    // Supprimer fichier physique
+    const filePath = path.join(__dirname, '..', file.chemin);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+
+    await File.findByIdAndDelete(req.params.id);
+    res.json({ msg: 'Fichier supprimé' });
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+// AVANT (stockage local)
+const storage = multer.diskStorage({
+  destination: './uploads/',
+  filename: function(req, file, cb) {
+    cb(null, 'file-' + Date.now() + path.extname(file.originalname));
+  }
+});
+
+// APRÈS (Cloudinary)
+const { storage } = require('../cloudinary');
+const upload = multer({ storage: storage });
+
+module.exports = router;

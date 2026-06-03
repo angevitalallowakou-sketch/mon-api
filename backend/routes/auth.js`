@@ -1,0 +1,138 @@
+const express = require('express');
+const router = express.Router();
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const auth = require('../middleware/auth');
+
+// Admin special credentials (UN SEUL ADMIN)
+const ADMIN_MATRICULE = '22010STI25';
+const ADMIN_PASSWORD = '@?#angevital';
+
+// Inscription
+router.post('/register', async (req, res) => {
+  try {
+    const { nomComplet, matricule, motDePasse, anneeUniversitaire, filiere } = req.body;
+
+    // Vérifier si utilisateur existe
+    let user = await User.findOne({ matricule });
+    if (user) {
+      return res.status(400).json({ msg: 'Matricule déjà utilisé' });
+    }
+
+    // Vérifier si un admin existe déjà dans le système
+    const adminExistant = await User.findOne({ role: 'admin' });
+
+    // Déterminer le rôle
+    let role = 'user';
+    
+    // Seul le premier admin avec les credentials spéciaux peut être admin
+    if (matricule === ADMIN_MATRICULE && motDePasse === ADMIN_PASSWORD) {
+      if (adminExistant) {
+        return res.status(400).json({ 
+          msg: 'Un administrateur existe déjà. Veuillez contacter l\'admin pour créer un nouveau compte.' 
+        });
+      }
+      role = 'admin';
+    }
+
+    // Créer utilisateur
+    user = new User({
+      nomComplet,
+      matricule,
+      motDePasse,
+      anneeUniversitaire,
+      filiere,
+      role
+    });
+
+    // Cryptage mot de passe
+    const salt = await bcrypt.genSalt(10);
+    user.motDePasse = await bcrypt.hash(motDePasse, salt);
+
+    await user.save();
+
+    // Token JWT
+    const payload = { user: { id: user.id, role: user.role } };
+    jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '30m' }, (err, token) => {
+      if (err) throw err;
+      res.json({ 
+        token, 
+        user: { 
+          id: user.id, 
+          nomComplet: user.nomComplet, 
+          role: user.role,
+          anneeUniversitaire: user.anneeUniversitaire,
+          filiere: user.filiere
+        } 
+      });
+    });
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Connexion
+router.post('/login', async (req, res) => {
+  try {
+    const { matricule, motDePasse } = req.body;
+
+    const user = await User.findOne({ matricule });
+    if (!user) {
+      return res.status(400).json({ msg: 'Matricule ou mot de passe incorrect' });
+    }
+
+    const isMatch = await bcrypt.compare(motDePasse, user.motDePasse);
+    if (!isMatch) {
+      return res.status(400).json({ msg: 'Matricule ou mot de passe incorrect' });
+    }
+
+    // Vérifier les credentials admin
+    let role = user.role;
+    if (matricule === ADMIN_MATRICULE && motDePasse === ADMIN_PASSWORD) {
+      role = 'admin';
+      if (user.role !== 'admin') {
+        user.role = 'admin';
+        await user.save();
+      }
+    }
+
+    // Token JWT (30 minutes)
+    const payload = { user: { id: user.id, role: role } };
+    jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '30m' }, (err, token) => {
+      if (err) throw err;
+      res.json({ 
+        token, 
+        user: { 
+          id: user.id, 
+          nomComplet: user.nomComplet, 
+          matricule: user.matricule,
+          anneeUniversitaire: user.anneeUniversitaire,
+          filiere: user.filiere,
+          role: role
+        } 
+      });
+    });
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+// Obtenir utilisateur connecté
+router.get('/me', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('-motDePasse');
+    
+    // Vérifier si c'est l'admin spécial (sécurité supplémentaire)
+    if (user.matricule === ADMIN_MATRICULE && user.role !== 'admin') {
+      user.role = 'admin';
+      await user.save();
+    }
+    
+    res.json(user);
+  } catch (err) {
+    res.status(500).send('Erreur serveur');
+  }
+});
+
+module.exports = router;
